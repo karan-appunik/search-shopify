@@ -10,9 +10,8 @@
 // data without going through Shopify OAuth/App Bridge, which
 // the embedded Admin app requires.
 //
-// Runs locally or on Render. Configuration comes from
-// environment variables; locally it falls back to the backend's
-// own .env file next to this repo. Secrets are only ever used
+// Runs locally or on Render. Configuration comes only from
+// environment variables (no .env files). Secrets are only ever used
 // server-side, in the proxy routes below — the browser never
 // sees them.
 //
@@ -69,65 +68,17 @@ const PUBLIC_DIR = path.join(__dirname, "public");
 // BACKEND CONFIG
 // =========================================================
 //
-// 1. Environment variables (Render, or set in your shell):
-//      BACKEND_URL, INTERNAL_API_SECRET
-// 2. Local fallback: the backend repo's .env next to this one
-//    (`backend/` or `search-BE/`; BACKEND_ENV_PATH overrides),
-//    reaching the local backend on its own PORT.
+// Environment variables only (Render's Environment settings, or
+// set in your shell): BACKEND_URL, INTERNAL_API_SECRET. No .env
+// file is ever read. Locally BACKEND_URL defaults to the
+// backend on localhost:5000.
 // =========================================================
 
-const BACKEND_ENV_CANDIDATES = [
-  process.env.BACKEND_ENV_PATH,
-  path.join(__dirname, "..", "backend", ".env"),
-  path.join(__dirname, "..", "search-BE", ".env")
-].filter(Boolean);
-
-const BACKEND_ENV_PATH =
-  BACKEND_ENV_CANDIDATES.find((candidate) => fs.existsSync(candidate)) ||
-  BACKEND_ENV_CANDIDATES[0];
-
-function loadBackendEnv(envPath) {
-  const env = {};
-
-  if (!envPath || !fs.existsSync(envPath)) {
-    return env;
-  }
-
-  const text = fs.readFileSync(envPath, "utf8");
-
-  for (const line of text.split(/\r?\n/)) {
-    const trimmed = line.trim();
-
-    if (!trimmed || trimmed.startsWith("#")) {
-      continue;
-    }
-
-    const eq = trimmed.indexOf("=");
-
-    if (eq === -1) {
-      continue;
-    }
-
-    const key = trimmed.slice(0, eq).trim();
-    const value = trimmed.slice(eq + 1).trim();
-
-    if (key) {
-      env[key] = value;
-    }
-  }
-
-  return env;
-}
-
-const backendEnv = ON_RENDER ? {} : loadBackendEnv(BACKEND_ENV_PATH);
-
 const BACKEND_URL = String(
-  process.env.BACKEND_URL ||
-    `http://localhost:${backendEnv.PORT || 5000}`
+  process.env.BACKEND_URL || "http://localhost:5000"
 ).replace(/\/+$/, "");
 
-const INTERNAL_API_SECRET =
-  process.env.INTERNAL_API_SECRET || backendEnv.INTERNAL_API_SECRET || "";
+const INTERNAL_API_SECRET = process.env.INTERNAL_API_SECRET || "";
 
 if (ON_RENDER && !process.env.BACKEND_URL) {
   refuseToStart("BACKEND_URL must be set on Render (e.g. https://<backend>.onrender.com).");
@@ -143,7 +94,7 @@ if (!INTERNAL_API_SECRET) {
   }
 
   console.warn(
-    `[DEV DASHBOARD] INTERNAL_API_SECRET was not found (environment or ${BACKEND_ENV_PATH}) — ` +
+    "[DEV DASHBOARD] INTERNAL_API_SECRET is not set — " +
       "status/products/goal proxy calls will fail until it is set."
   );
 }

@@ -1,0 +1,4 @@
+# Credentials live only in Render > Environment. Never commit them.
+.env
+.env.*
+node_modules/
