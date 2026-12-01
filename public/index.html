@@ -11,7 +11,7 @@
 <body>
   <header class="topbar">
     <h1>Developer Dashboard</h1>
-    <p class="subtitle">Read-only inspection of application data, via the backend API — never a direct database connection.</p>
+    <p class="subtitle">Inspection of application data via the backend API (read-only), plus the website blog editor.</p>
   </header>
 
   <nav class="tabs" id="tabs">
@@ -22,6 +22,7 @@
     <button data-tab="sync" class="tab">Synchronization Status</button>
     <button data-tab="health" class="tab">System Health</button>
     <button data-tab="audit" class="tab">Audit Logs</button>
+    <button data-tab="blog" class="tab">Blog</button>
   </nav>
 
   <main id="app">
@@ -97,8 +98,104 @@
         simulated.
       </p>
     </section>
+    <section id="panel-blog" class="panel">
+      <!-- LIST -->
+      <div id="blog-list-view">
+        <div class="blog-head">
+          <div>
+            <h2>Blog</h2>
+            <p class="muted">Posts appear on <a href="https://askmerce.space/blog" target="_blank" rel="noopener">askmerce.space/blog</a> as soon as they are published. Drafts are only visible here.</p>
+          </div>
+          <button id="blog-new" class="btn-primary" type="button">+ New post</button>
+        </div>
+        <div id="blog-list"><p class="muted">Loading…</p></div>
+      </div>
+
+      <!-- EDITOR -->
+      <form id="blog-editor" class="blog-editor" hidden novalidate>
+        <div class="blog-head">
+          <button id="blog-back" type="button" class="btn-link">← All posts</button>
+          <div class="blog-actions">
+            <a id="blog-view-live" class="btn-link" href="#" target="_blank" rel="noopener" hidden>View on website ↗</a>
+            <button id="blog-delete" type="button" class="btn-danger" hidden>Delete</button>
+            <button id="blog-save-draft" type="submit" value="draft" class="btn-secondary">Save draft</button>
+            <button id="blog-publish" type="submit" value="published" class="btn-primary">Publish</button>
+          </div>
+        </div>
+
+        <div id="blog-message" class="blog-message" role="status" hidden></div>
+
+        <div class="blog-grid">
+          <div class="blog-main">
+            <label>Title <span class="count" data-for="blog-title" data-max="120"></span>
+              <input id="blog-title" maxlength="120" placeholder="Why your Shopify search shows “No results”" />
+            </label>
+
+            <div class="field">
+              <span class="field-label">Content <span class="muted">(Markdown: ## Heading, **bold**, - list, [link](https://…), ![image description](https://…))</span></span>
+              <div class="blog-tabs">
+                <button type="button" class="blog-tab active" data-view="write">Write</button>
+                <button type="button" class="blog-tab" data-view="preview">Preview</button>
+              </div>
+              <textarea id="blog-content" rows="24" aria-label="Content" placeholder="## Start with a short intro&#10;&#10;Write the article here…"></textarea>
+              <div id="blog-preview" class="blog-preview" hidden></div>
+            </div>
+          </div>
+
+          <aside class="blog-side">
+            <div class="blog-box">
+              <h3>Google preview</h3>
+              <div class="serp">
+                <div class="serp-url">askmerce.space › blog › <span id="serp-slug">…</span></div>
+                <div class="serp-title" id="serp-title">Post title</div>
+                <div class="serp-desc" id="serp-desc">Description</div>
+              </div>
+            </div>
+
+            <div class="blog-box">
+              <h3>SEO</h3>
+              <label>URL slug
+                <input id="blog-slug" maxlength="100" placeholder="auto from title" />
+                <small class="muted">askmerce.space/blog/<b id="blog-slug-preview">…</b></small>
+              </label>
+              <label>SEO title (optional) <span class="count" data-for="blog-seo-title" data-max="70"></span>
+                <input id="blog-seo-title" maxlength="70" placeholder="Defaults to the title" />
+              </label>
+              <label>Description <span class="count" data-for="blog-excerpt" data-max="160"></span>
+                <textarea id="blog-excerpt" rows="3" maxlength="160" placeholder="50–160 characters. Shown on Google and on the blog list."></textarea>
+              </label>
+            </div>
+
+            <div class="blog-box">
+              <h3>Details</h3>
+              <label>Category
+                <select id="blog-category"></select>
+              </label>
+              <label>Tags <small class="muted">(comma separated)</small>
+                <input id="blog-tags" placeholder="shopify search, no results" />
+              </label>
+              <label>Author
+                <input id="blog-author" maxlength="80" placeholder="Askmerce team" />
+              </label>
+            </div>
+
+            <div class="blog-box">
+              <h3>Cover image</h3>
+              <label>Image link (https://)
+                <input id="blog-cover-url" placeholder="https://…/cover.png" />
+              </label>
+              <label>Image description (alt text)
+                <input id="blog-cover-alt" maxlength="200" placeholder="What the image shows" />
+              </label>
+              <img id="blog-cover-preview" class="cover-preview" alt="" hidden />
+            </div>
+          </aside>
+        </div>
+      </form>
+    </section>
   </main>
 
   <script src="/app.js"></script>
+  <script src="/blog.js"></script>
 </body>
 </html>

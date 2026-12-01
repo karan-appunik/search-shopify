@@ -21,8 +21,9 @@
 //   - Search Debugger calls (each one is a paid AI call) are
 //     rate limited
 //   - security headers, no caching, no search-engine indexing
-//   - read-only: only GET/HEAD, and every /dev-api/* route only
-//     reads from the backend
+//   - read-only, except the Blog tab: only /dev-api/blog/* may
+//     save (POST/PUT/DELETE), only from this dashboard's own page
+//     (same-origin check), with a size limit on what is sent
 // =========================================================
 
 const http = require("http");
@@ -232,16 +233,23 @@ function sendJson(res, status, data) {
 // BACKEND PROXY
 // =========================================================
 
-async function callBackendInternal(pathAndQuery) {
+async function callBackendInternal(pathAndQuery, { method = "GET", body } = {}) {
   const url = `${BACKEND_URL}${pathAndQuery}`;
+
+  const headers = {
+    Accept: "application/json",
+    "x-internal-api-secret": INTERNAL_API_SECRET
+  };
+
+  if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+  }
 
   try {
     const response = await fetch(url, {
-      method: "GET",
-      headers: {
-        Accept: "application/json",
-        "x-internal-api-secret": INTERNAL_API_SECRET
-      },
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
       // a sleeping free Render backend can take ~60 s to wake
       signal: AbortSignal.timeout(90 * 1000)
     });
@@ -348,8 +356,11 @@ function checkLogin(req) {
 async function handle(req, res) {
   const url = new URL(req.url, "http://dashboard.local");
 
-  // Read-only tool.
-  if (req.method !== "GET" && req.method !== "HEAD") {
+  const isRead = req.method === "GET" || req.method === "HEAD";
+  const isBlogWrite = ["POST", "PUT", "DELETE"].includes(req.method) && url.pathname.startsWith("/dev-api/blog/");
+
+  // Read-only tool, except saving blog posts.
+  if (!isRead && !isBlogWrite) {
     send(res, 405, { "Content-Type": "text/plain", Allow: "GET, HEAD" }, "Method not allowed");
     return;
   }
@@ -390,6 +401,10 @@ async function handle(req, res) {
 
   // A successful login clears earlier failures.
   loginAttempts.delete(ip);
+
+  if (url.pathname.startsWith("/dev-api/blog/")) {
+    return handleBlog(req, res, url, isBlogWrite);
+  }
 
   if (url.pathname === "/dev-api/status") {
     const shop = url.searchParams.get("shop");
@@ -445,6 +460,120 @@ async function handle(req, res) {
   }
 
   return serveStatic(req, res, url.pathname);
+}
+
+// =========================================================
+// BLOG (the only part of the dashboard that saves data)
+// =========================================================
+//
+// Writes are accepted only from this dashboard's own page: the
+// browser's Origin / Sec-Fetch-Site headers must say so, which
+// stops another website from making a logged-in browser save or
+// delete posts. Bodies are JSON and size-limited.
+// =========================================================
+
+const BLOG_BODY_LIMIT = 1024 * 1024;
+
+function sameOrigin(req) {
+  const fetchSite = req.headers["sec-fetch-site"];
+
+  if (fetchSite) {
+    return fetchSite === "same-origin";
+  }
+
+  const origin = req.headers.origin;
+
+  if (!origin) {
+    return false;
+  }
+
+  try {
+    return new URL(origin).host === req.headers.host;
+  } catch {
+    return false;
+  }
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+
+    req.on("data", (chunk) => {
+      size += chunk.length;
+
+      if (size > BLOG_BODY_LIMIT) {
+        reject(Object.assign(new Error("Too large"), { status: 413 }));
+        req.destroy();
+        return;
+      }
+
+      chunks.push(chunk);
+    });
+
+    req.on("end", () => {
+      try {
+        resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {});
+      } catch {
+        reject(Object.assign(new Error("Invalid JSON"), { status: 400 }));
+      }
+    });
+
+    req.on("error", reject);
+  });
+}
+
+const POST_ID = /^[a-f0-9]{24}$/;
+
+async function handleBlog(req, res, url, isWrite) {
+  const parts = url.pathname.split("/").filter(Boolean); // dev-api, blog, ...
+  const [, , resource, id] = parts;
+
+  let body;
+
+  if (isWrite) {
+    if (!sameOrigin(req)) {
+      return sendJson(res, 403, { success: false, message: "Blog changes are only allowed from the dashboard page." });
+    }
+
+    if (req.method !== "DELETE") {
+      if (!String(req.headers["content-type"] || "").startsWith("application/json")) {
+        return sendJson(res, 415, { success: false, message: "Send JSON." });
+      }
+
+      try {
+        body = await readJsonBody(req);
+      } catch (error) {
+        return sendJson(res, error.status || 400, { success: false, message: error.message });
+      }
+    }
+  }
+
+  let target = null;
+
+  if (resource === "categories" && !id && req.method === "GET") {
+    target = { path: "/api/internal/blog/categories" };
+  } else if (resource === "preview" && !id && req.method === "POST") {
+    target = { path: "/api/internal/blog/preview", method: "POST", body };
+  } else if (resource === "posts" && !id) {
+    if (req.method === "GET") {
+      const params = new URLSearchParams({ status: "all", page: url.searchParams.get("page") || "1", limit: "50" });
+      target = { path: `/api/internal/blog/posts?${params.toString()}` };
+    } else if (req.method === "POST") {
+      target = { path: "/api/internal/blog/posts", method: "POST", body };
+    }
+  } else if (resource === "posts" && POST_ID.test(id || "") && parts.length === 4) {
+    if (req.method === "GET") target = { path: `/api/internal/blog/posts/${id}` };
+    if (req.method === "PUT") target = { path: `/api/internal/blog/posts/${id}`, method: "PUT", body };
+    if (req.method === "DELETE") target = { path: `/api/internal/blog/posts/${id}`, method: "DELETE" };
+  }
+
+  if (!target) {
+    return sendJson(res, 404, { success: false, message: "Unknown blog route" });
+  }
+
+  const result = await callBackendInternal(target.path, { method: target.method, body: target.body });
+  return sendJson(res, result.status, result.data);
 }
 
 const server = http.createServer((req, res) => {
