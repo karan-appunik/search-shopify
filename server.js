@@ -21,8 +21,9 @@
 //   - Search Debugger calls (each one is a paid AI call) are
 //     rate limited
 //   - security headers, no caching, no search-engine indexing
-//   - read-only: only GET/HEAD, and every /dev-api/* route only
-//     reads from the backend
+//   - read-only, except the Blog tab: only /dev-api/blog/* may
+//     save (POST/PUT/DELETE), only from this dashboard's own page
+//     (same-origin check), with a size limit on what is sent
 // =========================================================
 
 const http = require("http");
@@ -206,7 +207,7 @@ const SECURITY_HEADERS = {
   "X-Robots-Tag": "noindex, nofollow",
   "Cache-Control": "no-store",
   "Content-Security-Policy":
-    "default-src 'self'; img-src 'self' https: data:; script-src 'self'; style-src 'self'; " +
+    "default-src 'self'; img-src 'self' https: data: blob:; script-src 'self'; style-src 'self'; " +
     "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 };
 
@@ -232,16 +233,28 @@ function sendJson(res, status, data) {
 // BACKEND PROXY
 // =========================================================
 
-async function callBackendInternal(pathAndQuery) {
+async function callBackendInternal(pathAndQuery, { method = "GET", body, rawBody, rawType } = {}) {
   const url = `${BACKEND_URL}${pathAndQuery}`;
+
+  const headers = {
+    Accept: "application/json",
+    "x-internal-api-secret": INTERNAL_API_SECRET
+  };
+
+  if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+  }
+
+  // Image upload: the file's own bytes, unchanged.
+  if (rawBody !== undefined) {
+    headers["Content-Type"] = rawType;
+  }
 
   try {
     const response = await fetch(url, {
-      method: "GET",
-      headers: {
-        Accept: "application/json",
-        "x-internal-api-secret": INTERNAL_API_SECRET
-      },
+      method,
+      headers,
+      body: rawBody !== undefined ? rawBody : body !== undefined ? JSON.stringify(body) : undefined,
       // a sleeping free Render backend can take ~60 s to wake
       signal: AbortSignal.timeout(90 * 1000)
     });
@@ -272,7 +285,9 @@ const CONTENT_TYPES = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
-  ".json": "application/json"
+  ".json": "application/json",
+  ".ico": "image/x-icon",
+  ".png": "image/png"
 };
 
 function serveStatic(req, res, pathname) {
@@ -346,8 +361,11 @@ function checkLogin(req) {
 async function handle(req, res) {
   const url = new URL(req.url, "http://dashboard.local");
 
-  // Read-only tool.
-  if (req.method !== "GET" && req.method !== "HEAD") {
+  const isRead = req.method === "GET" || req.method === "HEAD";
+  const isBlogWrite = ["POST", "PUT", "DELETE"].includes(req.method) && url.pathname.startsWith("/dev-api/blog/");
+
+  // Read-only tool, except saving blog posts.
+  if (!isRead && !isBlogWrite) {
     send(res, 405, { "Content-Type": "text/plain", Allow: "GET, HEAD" }, "Method not allowed");
     return;
   }
@@ -388,6 +406,10 @@ async function handle(req, res) {
 
   // A successful login clears earlier failures.
   loginAttempts.delete(ip);
+
+  if (url.pathname.startsWith("/dev-api/blog/")) {
+    return handleBlog(req, res, url, isBlogWrite);
+  }
 
   if (url.pathname === "/dev-api/status") {
     const shop = url.searchParams.get("shop");
@@ -443,6 +465,164 @@ async function handle(req, res) {
   }
 
   return serveStatic(req, res, url.pathname);
+}
+
+// =========================================================
+// BLOG (the only part of the dashboard that saves data)
+// =========================================================
+//
+// Writes are accepted only from this dashboard's own page: the
+// browser's Origin / Sec-Fetch-Site headers must say so, which
+// stops another website from making a logged-in browser save or
+// delete posts. Bodies are JSON and size-limited.
+// =========================================================
+
+const BLOG_BODY_LIMIT = 1024 * 1024;
+
+// Cover image uploads only: the image itself is at most 1 MB and is
+// sent as raw bytes (no base64), so the limit is the same 1 MB.
+const BLOG_IMAGE_LIMIT = 1024 * 1024;
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"];
+
+function sameOrigin(req) {
+  const fetchSite = req.headers["sec-fetch-site"];
+
+  if (fetchSite) {
+    return fetchSite === "same-origin";
+  }
+
+  const origin = req.headers.origin;
+
+  if (!origin) {
+    return false;
+  }
+
+  try {
+    return new URL(origin).host === req.headers.host;
+  } catch {
+    return false;
+  }
+}
+
+function readBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+
+    req.on("data", (chunk) => {
+      size += chunk.length;
+
+      if (size > limit) {
+        reject(Object.assign(new Error("Too large"), { status: 413 }));
+        req.destroy();
+        return;
+      }
+
+      chunks.push(chunk);
+    });
+
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+
+async function readJsonBody(req) {
+  const raw = await readBody(req, BLOG_BODY_LIMIT);
+
+  try {
+    return raw.length ? JSON.parse(raw.toString("utf8")) : {};
+  } catch {
+    throw Object.assign(new Error("Invalid JSON"), { status: 400 });
+  }
+}
+
+const POST_ID = /^[a-f0-9]{24}$/;
+
+async function handleBlog(req, res, url, isWrite) {
+  const parts = url.pathname.split("/").filter(Boolean); // dev-api, blog, ...
+  const [, , resource, id] = parts;
+
+  let body;
+  let imageBytes;
+  const isImageUpload = resource === "images" && !id && req.method === "POST";
+
+  if (isWrite) {
+    if (!sameOrigin(req)) {
+      return sendJson(res, 403, { success: false, message: "Blog changes are only allowed from the dashboard page." });
+    }
+
+    if (isImageUpload) {
+      // Larger limit than JSON posts, for this route only. The backend
+      // still checks the real file type and size.
+      const type = String(req.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
+
+      if (!IMAGE_TYPES.includes(type)) {
+        return sendJson(res, 415, { success: false, message: "Only PNG, JPG or WebP images are allowed." });
+      }
+
+      const declared = Number(req.headers["content-length"]);
+
+      if (declared > BLOG_IMAGE_LIMIT) {
+        return sendJson(res, 413, { success: false, message: "Image is larger than 1 MB." });
+      }
+
+      try {
+        imageBytes = await readBody(req, BLOG_IMAGE_LIMIT);
+      } catch (error) {
+        return sendJson(res, error.status || 400, { success: false, message: "Image is larger than 1 MB." });
+      }
+    } else if (req.method !== "DELETE") {
+      if (!String(req.headers["content-type"] || "").startsWith("application/json")) {
+        return sendJson(res, 415, { success: false, message: "Send JSON." });
+      }
+
+      try {
+        body = await readJsonBody(req);
+      } catch (error) {
+        return sendJson(res, error.status || 400, { success: false, message: error.message });
+      }
+    }
+  }
+
+  let target = null;
+
+  if (isImageUpload) {
+    target = {
+      path: "/api/internal/blog/images",
+      method: "POST",
+      rawBody: imageBytes,
+      rawType: String(req.headers["content-type"]).split(";")[0].trim().toLowerCase()
+    };
+  } else if (resource === "images" && POST_ID.test(id || "") && parts.length === 4 && req.method === "DELETE") {
+    target = { path: `/api/internal/blog/images/${id}`, method: "DELETE" };
+  } else if (resource === "categories" && !id && req.method === "GET") {
+    target = { path: "/api/internal/blog/categories" };
+  } else if (resource === "preview" && !id && req.method === "POST") {
+    target = { path: "/api/internal/blog/preview", method: "POST", body };
+  } else if (resource === "posts" && !id) {
+    if (req.method === "GET") {
+      const params = new URLSearchParams({ status: "all", page: url.searchParams.get("page") || "1", limit: "50" });
+      target = { path: `/api/internal/blog/posts?${params.toString()}` };
+    } else if (req.method === "POST") {
+      target = { path: "/api/internal/blog/posts", method: "POST", body };
+    }
+  } else if (resource === "posts" && POST_ID.test(id || "") && parts.length === 4) {
+    if (req.method === "GET") target = { path: `/api/internal/blog/posts/${id}` };
+    if (req.method === "PUT") target = { path: `/api/internal/blog/posts/${id}`, method: "PUT", body };
+    if (req.method === "DELETE") target = { path: `/api/internal/blog/posts/${id}`, method: "DELETE" };
+  }
+
+  if (!target) {
+    return sendJson(res, 404, { success: false, message: "Unknown blog route" });
+  }
+
+  const result = await callBackendInternal(target.path, {
+    method: target.method,
+    body: target.body,
+    rawBody: target.rawBody,
+    rawType: target.rawType
+  });
+  return sendJson(res, result.status, result.data);
 }
 
 const server = http.createServer((req, res) => {
