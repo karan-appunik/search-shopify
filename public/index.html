@@ -101,25 +101,33 @@
     <section id="panel-blog" class="panel">
       <!-- LIST -->
       <div id="blog-list-view">
-        <div class="blog-head">
+        <div class="bl-head">
           <div>
             <h2>Blog</h2>
-            <p class="muted">Posts appear on <a href="https://askmerce.space/blog" target="_blank" rel="noopener">askmerce.space/blog</a> as soon as they are published. Drafts are only visible here.</p>
+            <p class="muted">Live posts appear on <a href="https://askmerce.space/blog" target="_blank" rel="noopener">askmerce.space/blog</a>. Drafts are only visible here.</p>
           </div>
-          <button id="blog-new" class="btn-primary" type="button">+ New post</button>
+          <button id="blog-new" class="bl-btn bl-btn-primary" type="button">+ New post</button>
+        </div>
+        <div class="bl-filters" id="blog-filters">
+          <button type="button" class="on" data-filter="all">All <span id="blog-count-all"></span></button>
+          <button type="button" data-filter="published">Published <span id="blog-count-published"></span></button>
+          <button type="button" data-filter="scheduled">Scheduled <span id="blog-count-scheduled"></span></button>
+          <button type="button" data-filter="draft">Drafts <span id="blog-count-draft"></span></button>
         </div>
         <div id="blog-list"><p class="muted">Loading…</p></div>
       </div>
 
       <!-- EDITOR -->
       <form id="blog-editor" class="blog-editor" hidden novalidate>
-        <div class="blog-head">
-          <button id="blog-back" type="button" class="btn-link">← All posts</button>
-          <div class="blog-actions">
-            <a id="blog-view-live" class="btn-link" href="#" target="_blank" rel="noopener" hidden>View on website ↗</a>
-            <button id="blog-delete" type="button" class="btn-danger" hidden>Delete</button>
-            <button id="blog-save-draft" type="submit" value="draft" class="btn-secondary">Save draft</button>
-            <button id="blog-publish" type="submit" value="published" class="btn-primary">Publish</button>
+        <div class="bl-bar">
+          <button id="blog-back" type="button" class="bl-btn bl-btn-ghost">← All posts</button>
+          <span id="blog-status" class="bl-status draft">Draft</span>
+          <span id="blog-dirty" class="muted bl-dirty" hidden>Unsaved changes</span>
+          <div class="bl-actions">
+            <a id="blog-view-live" class="bl-btn bl-btn-ghost" href="#" target="_blank" rel="noopener" hidden>View on website ↗</a>
+            <button id="blog-delete" type="button" class="bl-btn bl-btn-danger" hidden>Delete</button>
+            <button id="blog-save-draft" type="submit" value="draft" class="bl-btn bl-btn-secondary">Save draft</button>
+            <button id="blog-publish" type="submit" value="published" class="bl-btn bl-btn-primary">Publish</button>
           </div>
         </div>
 
@@ -127,67 +135,85 @@
 
         <div class="blog-grid">
           <div class="blog-main">
-            <label>Title <span class="count" data-for="blog-title" data-max="120"></span>
-              <input id="blog-title" maxlength="120" placeholder="Why your Shopify search shows “No results”" />
-            </label>
+            <div class="bl-card">
+              <label class="bl-title-label">Title <span class="count" data-for="blog-title" data-max="120"></span>
+                <input id="blog-title" maxlength="120" placeholder="Post title" />
+              </label>
+              <label>Short description <span class="count" data-for="blog-excerpt" data-max="160"></span>
+                <textarea id="blog-excerpt" rows="2" maxlength="160" placeholder="50–160 characters. Shown on the blog list and on Google."></textarea>
+              </label>
+            </div>
 
-            <div class="field">
-              <span class="field-label">Content <span class="muted">(Markdown: ## Heading, **bold**, - list, [link](https://…), ![image description](https://…))</span></span>
-              <div class="blog-tabs">
-                <button type="button" class="blog-tab active" data-view="write">Write</button>
-                <button type="button" class="blog-tab" data-view="preview">Preview</button>
+            <div class="bl-card bl-content-card">
+              <div class="bl-content-head">
+                <span class="field-label">Content</span>
+                <div class="blog-tabs" role="group" aria-label="Editor view">
+                  <button type="button" class="blog-tab active" data-view="write">Write</button>
+                  <button type="button" class="blog-tab" data-view="split">Side by side</button>
+                  <button type="button" class="blog-tab" data-view="preview">Preview</button>
+                </div>
               </div>
-              <textarea id="blog-content" rows="24" aria-label="Content" placeholder="## Start with a short intro&#10;&#10;Write the article here…"></textarea>
-              <div id="blog-preview" class="blog-preview" hidden></div>
+              <p class="muted bl-hint">Markdown: <code>## Heading</code> <code>**bold**</code> <code>- list</code> <code>[link](https://…)</code> <code>![image description](https://…)</code></p>
+              <div class="bl-panes" id="blog-panes">
+                <textarea id="blog-content" rows="24" aria-label="Content" placeholder="## Start with a short intro&#10;&#10;Write the article here…"></textarea>
+                <div id="blog-preview" class="blog-preview" hidden></div>
+              </div>
             </div>
           </div>
 
           <aside class="blog-side">
             <div class="blog-box">
-              <h3>Google preview</h3>
-              <div class="serp">
-                <div class="serp-url">askmerce.space › blog › <span id="serp-slug">…</span></div>
-                <div class="serp-title" id="serp-title">Post title</div>
-                <div class="serp-desc" id="serp-desc">Description</div>
-              </div>
-            </div>
-
-            <div class="blog-box">
-              <h3>SEO</h3>
-              <label>URL slug
-                <input id="blog-slug" maxlength="100" placeholder="auto from title" />
-                <small class="muted">askmerce.space/blog/<b id="blog-slug-preview">…</b></small>
+              <h3>Publishing</h3>
+              <label>Publish date
+                <input id="blog-date" type="date" />
+                <small class="muted">India time. Empty = today. A past date back-dates the post; a future date schedules it.</small>
               </label>
-              <label>SEO title (optional) <span class="count" data-for="blog-seo-title" data-max="70"></span>
-                <input id="blog-seo-title" maxlength="70" placeholder="Defaults to the title" />
-              </label>
-              <label>Description <span class="count" data-for="blog-excerpt" data-max="160"></span>
-                <textarea id="blog-excerpt" rows="3" maxlength="160" placeholder="50–160 characters. Shown on Google and on the blog list."></textarea>
-              </label>
-            </div>
-
-            <div class="blog-box">
-              <h3>Details</h3>
               <label>Category
                 <select id="blog-category"></select>
               </label>
-              <label>Tags <small class="muted">(comma separated)</small>
-                <input id="blog-tags" placeholder="shopify search, no results" />
-              </label>
               <label>Author
                 <input id="blog-author" maxlength="80" placeholder="Askmerce team" />
+              </label>
+              <label>Tags <small class="muted">(comma separated)</small>
+                <input id="blog-tags" placeholder="shopify search, no results" />
               </label>
             </div>
 
             <div class="blog-box">
               <h3>Cover image</h3>
-              <label>Image link (https://)
+              <div class="bl-cover" id="blog-cover-frame" tabindex="0" role="button" aria-label="Upload cover image: click or drop a file">
+                <img id="blog-cover-preview" class="cover-preview" alt="" hidden />
+                <span id="blog-cover-empty" class="muted">Drop an image here<br />or click to upload</span>
+              </div>
+              <input id="blog-cover-file" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+              <div class="bl-cover-actions">
+                <button id="blog-cover-upload" type="button" class="bl-btn bl-btn-secondary">Upload image</button>
+                <button id="blog-cover-remove" type="button" class="bl-btn bl-btn-ghost" hidden>Remove</button>
+              </div>
+              <small class="muted">PNG, JPG or WebP, max 1 MB. Best size: 1200 × 630 px. Uploaded as it is, not resized.</small>
+              <p id="blog-cover-note" class="bl-cover-note" hidden></p>
+              <label>or paste a link (https://)
                 <input id="blog-cover-url" placeholder="https://…/cover.png" />
               </label>
               <label>Image description (alt text)
                 <input id="blog-cover-alt" maxlength="200" placeholder="What the image shows" />
               </label>
-              <img id="blog-cover-preview" class="cover-preview" alt="" hidden />
+            </div>
+
+            <div class="blog-box">
+              <h3>Link and Google result</h3>
+              <label>URL slug
+                <input id="blog-slug" maxlength="100" placeholder="auto from title" />
+                <small class="muted">askmerce.space/blog/<b id="blog-slug-preview">…</b></small>
+              </label>
+              <label>Title on Google (optional) <span class="count" data-for="blog-seo-title" data-max="70"></span>
+                <input id="blog-seo-title" maxlength="70" placeholder="Defaults to the title" />
+              </label>
+              <div class="serp">
+                <div class="serp-url">askmerce.space › blog › <span id="serp-slug">…</span></div>
+                <div class="serp-title" id="serp-title">Post title</div>
+                <div class="serp-desc" id="serp-desc">Description</div>
+              </div>
             </div>
           </aside>
         </div>
